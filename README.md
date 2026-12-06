@@ -64,6 +64,24 @@ llm:
       # api_key: "${OPENAI_API_KEY}"  # Optional per-model override
 ```
 
+### Using Claude Code (`claude -p`) instead of an API endpoint
+
+As an alternative, a scenario can generate through the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code/overview), which uses whatever login `claude` already has, so no OpenAI key is needed. Install the CLI, run `claude` once to log in, and set the provider in the scenario's `config.yaml`:
+
+```yaml
+llm:
+  provider: "claude_cli"
+  models:
+    - name: "sonnet"   # any name `claude --model` accepts: an alias or a full model name
+      weight: 1
+```
+
+`provider` can also be set on a single model, to mix Claude with OpenAI-compatible models in one ensemble. Each generation is one `claude -p` call with tools, MCP servers and settings files turned off.
+
+- `temperature` and `top_p` are ignored, because the CLI has no option for them. `max_tokens`, `timeout`, `retries` and `reasoning_effort` (passed as `--effort`) still apply.
+- Runs are billed to your claude.ai subscription login. `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are kept from the CLI, because they would otherwise take precedence over the login, and the run stops at startup if `claude auth status` reports anything but a claude.ai login. The login in use is written to the log. To use an API key or another credential instead, set `CLAUDE_CLI_USE_API_KEY=1`.
+- Set `CLAUDE_CLI_PATH` if the executable isn't on your `PATH`.
+
 ---
 
 ## Running Experiments
