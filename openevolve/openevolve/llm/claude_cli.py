@@ -210,6 +210,9 @@ class ClaudeCLILLM(LLMInterface):
         env = self._child_env()
         if max_tokens:
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_tokens)
+        if reasoning_effort:
+            # An inherited CLAUDE_CODE_EFFORT_LEVEL would otherwise win over --effort
+            env["CLAUDE_CODE_EFFORT_LEVEL"] = str(reasoning_effort)
 
         system_prompt_path = None
         proc = None

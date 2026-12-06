@@ -50,6 +50,7 @@ with open(os.environ["FAKE_CLAUDE_RECORD"], "a") as f:
         "cwd": os.getcwd(),
         "has_key": has_key,
         "max_output_tokens": os.environ.get("CLAUDE_CODE_MAX_OUTPUT_TOKENS"),
+        "effort_level": os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"),
     }}) + "\\n")
 
 mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
@@ -142,6 +143,12 @@ class TestClaudeCLILLM(unittest.TestCase):
         asyncio.run(llm.generate("hi"))
         asyncio.run(llm.generate("hi", max_tokens=2048))
         self.assertEqual([c["max_output_tokens"] for c in self.calls()], ["32000", "2048"])
+
+    def test_reasoning_effort_overrides_inherited_effort(self):
+        self.set_env(CLAUDE_CODE_EFFORT_LEVEL="low")
+        asyncio.run(self.make_llm(reasoning_effort="high").generate("hi"))
+        asyncio.run(self.make_llm().generate("hi"))
+        self.assertEqual([c["effort_level"] for c in self.calls()], ["high", "low"])
 
     def test_inherited_limit_is_kept_without_max_tokens(self):
         self.set_env(CLAUDE_CODE_MAX_OUTPUT_TOKENS="1024")
