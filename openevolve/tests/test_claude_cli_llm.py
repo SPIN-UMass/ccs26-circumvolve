@@ -3,6 +3,7 @@ Tests for ClaudeCLILLM in openevolve.llm.claude_cli, run against a fake `claude`
 """
 
 import asyncio
+import gc
 import json
 import os
 import stat
@@ -22,7 +23,7 @@ import json, os, sys, time
 
 args = sys.argv[1:]
 has_key = "ANTHROPIC_API_KEY" in os.environ or "ANTHROPIC_AUTH_TOKEN" in os.environ
-if args[:2] == ["auth", "status"]:
+if args[:3] == ["auth", "status", "--json"]:
     method = "api_key" if has_key else os.environ.get("FAKE_CLAUDE_AUTH", "claude.ai")
     if method == "garbage":
         print("not json")
@@ -236,6 +237,40 @@ class TestClaudeCLILLM(unittest.TestCase):
     def test_unreadable_auth_status_is_allowed_with_api_key(self):
         self.set_env(FAKE_CLAUDE_AUTH="garbage", CLAUDE_CLI_USE_API_KEY="1")
         self.assertEqual(asyncio.run(self.make_llm().generate("hi")), "echo: hi")
+
+    def test_cancelling_the_caller_kills_process(self):
+        self.set_env(FAKE_CLAUDE_MODE="hang")
+        llm = self.make_llm()
+
+        async def cancel_mid_call():
+            task = asyncio.ensure_future(llm.generate("hi"))
+            while not os.path.exists(self.record + ".pid"):
+                await asyncio.sleep(0.05)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(cancel_mid_call())
+        with open(self.record + ".pid") as f:
+            pid = int(f.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.assertEqual(os.listdir(llm.workdir), [])
+
+    def test_working_directory_is_removed(self):
+        llm = self.make_llm()
+        workdir = llm.workdir
+        self.assertTrue(os.path.isdir(workdir))
+        del llm
+        gc.collect()
+        self.assertFalse(os.path.exists(workdir))
+
+        self.set_env(FAKE_CLAUDE_AUTH="none")
+        before = set(os.listdir(tempfile.gettempdir()))
+        with self.assertRaises(RuntimeError):
+            self.make_llm()
+        leaked = set(os.listdir(tempfile.gettempdir())) - before
+        self.assertEqual([d for d in leaked if d.startswith("openevolve-claude-")], [])
 
     def test_missing_cli_raises(self):
         self.set_env(CLAUDE_CLI_PATH=os.path.join(self.tmp.name, "no-such-claude"))

@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import weakref
 from typing import Dict, List, Optional
 
 from openevolve.llm.base import LLMInterface
@@ -50,13 +51,18 @@ class ClaudeCLILLM(LLMInterface):
 
         # An empty working directory keeps project files and CLAUDE.md out of the prompt
         self.workdir = tempfile.mkdtemp(prefix="openevolve-claude-")
+        self._cleanup = weakref.finalize(self, shutil.rmtree, self.workdir, ignore_errors=True)
 
         self.use_api_key = os.environ.get("CLAUDE_CLI_USE_API_KEY", "").lower() in (
             "1",
             "true",
             "yes",
         )
-        auth = self._check_auth()
+        try:
+            auth = self._check_auth()
+        except Exception:
+            self._cleanup()
+            raise
 
         if not hasattr(logger, "_initialized_models"):
             logger._initialized_models = set()
@@ -84,7 +90,7 @@ class ClaudeCLILLM(LLMInterface):
         status, problem = None, None
         try:
             proc = subprocess.run(
-                [self.cli_path, "auth", "status"],
+                [self.cli_path, "auth", "status", "--json"],
                 capture_output=True,
                 text=True,
                 timeout=60,
