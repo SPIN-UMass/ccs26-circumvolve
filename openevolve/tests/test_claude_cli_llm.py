@@ -24,6 +24,12 @@ args = sys.argv[1:]
 has_key = "ANTHROPIC_API_KEY" in os.environ or "ANTHROPIC_AUTH_TOKEN" in os.environ
 if args[:2] == ["auth", "status"]:
     method = "api_key" if has_key else os.environ.get("FAKE_CLAUDE_AUTH", "claude.ai")
+    if method == "garbage":
+        print("not json")
+        sys.exit(1)
+    if method == "list":
+        print("[]")
+        sys.exit(0)
     print(json.dumps({{
         "loggedIn": method != "none",
         "authMethod": method,
@@ -47,6 +53,8 @@ with open(os.environ["FAKE_CLAUDE_RECORD"], "a") as f:
 
 mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
 if mode == "hang":
+    with open(os.environ["FAKE_CLAUDE_RECORD"] + ".pid", "w") as f:
+        f.write(str(os.getpid()))
     time.sleep(30)
 if mode == "fail_once":
     with open(os.environ["FAKE_CLAUDE_RECORD"]) as f:
@@ -119,8 +127,32 @@ class TestClaudeCLILLM(unittest.TestCase):
         self.assertEqual(args[args.index("--model") + 1], "sonnet")
         self.assertEqual(args[args.index("--tools") + 1], "")
         self.assertEqual(args[args.index("--effort") + 1], "low")
-        self.assertIn("-p", args)
+        self.assertEqual(args[args.index("--setting-sources") + 1], "")
+        self.assertEqual(args[args.index("--output-format") + 1], "json")
+        for flag in ("-p", "--strict-mcp-config", "--disable-slash-commands"):
+            self.assertIn(flag, args)
+        self.assertIn("--no-session-persistence", args)
+        self.assertTrue(os.path.isabs(args[args.index("--system-prompt-file") + 1]))
         self.assertEqual(os.listdir(llm.workdir), [])
+
+    def test_max_tokens_overrides_inherited_limit(self):
+        self.set_env(CLAUDE_CODE_MAX_OUTPUT_TOKENS="1024")
+        llm = self.make_llm()
+        asyncio.run(llm.generate("hi"))
+        asyncio.run(llm.generate("hi", max_tokens=2048))
+        self.assertEqual([c["max_output_tokens"] for c in self.calls()], ["32000", "2048"])
+
+    def test_inherited_limit_is_kept_without_max_tokens(self):
+        self.set_env(CLAUDE_CODE_MAX_OUTPUT_TOKENS="1024")
+        llm = self.make_llm(max_tokens=None)
+        asyncio.run(llm.generate("hi"))
+        self.assertEqual(self.calls()[0]["max_output_tokens"], "1024")
+
+    def test_relative_cli_path_is_made_absolute(self):
+        self.set_env(CLAUDE_CLI_PATH=os.path.relpath(self.fake))
+        llm = self.make_llm()
+        self.assertTrue(os.path.isabs(llm.cli_path))
+        self.assertEqual(asyncio.run(llm.generate("hi")), "echo: hi")
 
     def test_generate_uses_configured_system_message(self):
         llm = self.make_llm()
@@ -166,6 +198,12 @@ class TestClaudeCLILLM(unittest.TestCase):
         llm = self.make_llm(timeout=1)
         with self.assertRaises(asyncio.TimeoutError):
             asyncio.run(llm.generate("hi"))
+        with open(self.record + ".pid") as f:
+            pid = int(f.read())
+        # The child was killed and reaped, so the process no longer exists
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.assertEqual(os.listdir(llm.workdir), [])
 
     def test_api_key_is_kept_from_cli_by_default(self):
         self.set_env(ANTHROPIC_API_KEY="sk-test", ANTHROPIC_AUTH_TOKEN="token")
@@ -189,6 +227,16 @@ class TestClaudeCLILLM(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "instead of a claude.ai subscription"):
             self.make_llm()
 
+    def test_unreadable_auth_status_raises(self):
+        for auth in ("garbage", "list"):
+            self.set_env(FAKE_CLAUDE_AUTH=auth)
+            with self.assertRaisesRegex(RuntimeError, "Could not verify"):
+                self.make_llm()
+
+    def test_unreadable_auth_status_is_allowed_with_api_key(self):
+        self.set_env(FAKE_CLAUDE_AUTH="garbage", CLAUDE_CLI_USE_API_KEY="1")
+        self.assertEqual(asyncio.run(self.make_llm().generate("hi")), "echo: hi")
+
     def test_missing_cli_raises(self):
         self.set_env(CLAUDE_CLI_PATH=os.path.join(self.tmp.name, "no-such-claude"))
         with self.assertRaisesRegex(RuntimeError, "Claude Code CLI not found"):
@@ -201,11 +249,13 @@ class TestProviderSelection(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         fake = os.path.join(tmp.name, "claude")
         with open(fake, "w") as f:
-            f.write("#!/bin/sh\n")
+            f.write('#!/bin/sh\necho \'{"loggedIn": true, "authMethod": "claude.ai"}\'\n')
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
         patcher = patch.dict(os.environ, {"CLAUDE_CLI_PATH": fake})
         patcher.start()
         self.addCleanup(patcher.stop)
+        for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CLI_USE_API_KEY"):
+            os.environ.pop(var, None)
 
     def test_ensemble_picks_client_per_model(self):
         ensemble = LLMEnsemble(
@@ -230,6 +280,13 @@ class TestProviderSelection(unittest.TestCase):
         # No API key is needed, and the field survives the round trip to worker processes
         rebuilt = LLMModelConfig(**asdict(config.llm.models[0]))
         self.assertIsInstance(LLMEnsemble([rebuilt]).models[0], ClaudeCLILLM)
+
+    def test_provider_survives_rebuild_models(self):
+        config = Config.from_dict({"llm": {"provider": "claude_cli", "models": [{"name": "x"}]}})
+        config.llm.primary_model = "sonnet"
+        config.llm.rebuild_models()
+        self.assertEqual([m.provider for m in config.llm.models], ["claude_cli"])
+        self.assertEqual([m.provider for m in config.llm.evaluator_models], ["claude_cli"])
 
     def test_model_level_provider_overrides_llm_level(self):
         config = Config.from_dict(

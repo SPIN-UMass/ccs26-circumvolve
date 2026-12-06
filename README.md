@@ -79,7 +79,7 @@ llm:
 `provider` can also be set on a single model, to mix Claude with OpenAI-compatible models in one ensemble. Each generation is one `claude -p` call with tools, MCP servers and settings files turned off.
 
 - `temperature` and `top_p` are ignored, because the CLI has no option for them. `max_tokens`, `timeout`, `retries` and `reasoning_effort` (passed as `--effort`) still apply.
-- Runs are billed to your claude.ai subscription login. `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are kept from the CLI, because they would otherwise take precedence over the login, and the run stops at startup if `claude auth status` reports anything but a claude.ai login. The login in use is written to the log. To use an API key or another credential instead, set `CLAUDE_CLI_USE_API_KEY=1`.
+- Runs are billed to your claude.ai subscription login. `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are kept from the CLI, because they would otherwise take precedence over the login, and the run stops at startup unless `claude auth status` confirms a claude.ai login. The login in use is written to the log. To use an API key or another credential instead, set `CLAUDE_CLI_USE_API_KEY=1`.
 - Set `CLAUDE_CLI_PATH` if the executable isn't on your `PATH`.
 
 ---

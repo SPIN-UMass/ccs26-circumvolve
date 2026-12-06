@@ -39,12 +39,14 @@ class ClaudeCLILLM(LLMInterface):
         self.reasoning_effort = getattr(model_cfg, "reasoning_effort", None)
 
         cli = os.environ.get("CLAUDE_CLI_PATH", "claude")
-        self.cli_path = shutil.which(cli)
-        if self.cli_path is None:
+        cli_path = shutil.which(cli)
+        if cli_path is None:
             raise RuntimeError(
                 f"Claude Code CLI not found ('{cli}'). Install it and run `claude` once to log in, "
                 "or set CLAUDE_CLI_PATH to the executable."
             )
+        # Absolute, since the CLI is run from another working directory
+        self.cli_path = os.path.abspath(cli_path)
 
         # An empty working directory keeps project files and CLAUDE.md out of the prompt
         self.workdir = tempfile.mkdtemp(prefix="openevolve-claude-")
@@ -77,8 +79,9 @@ class ClaudeCLILLM(LLMInterface):
         return env
 
     def _check_auth(self) -> str:
-        """Return how the CLI is logged in, and refuse to bill anything but the subscription
-        unless CLAUDE_CLI_USE_API_KEY is set"""
+        """Return how the CLI is logged in, and refuse to run on anything but a verified
+        claude.ai subscription login unless CLAUDE_CLI_USE_API_KEY is set"""
+        status, problem = None, None
         try:
             proc = subprocess.run(
                 [self.cli_path, "auth", "status"],
@@ -90,18 +93,25 @@ class ClaudeCLILLM(LLMInterface):
             )
             status = json.loads(proc.stdout)
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as e:
-            logger.warning(f"Could not check the Claude CLI login with `claude auth status`: {e}")
-            return "unknown"
+            problem = f"`claude auth status` could not be read ({e})"
+        if status is not None and not isinstance(status, dict):
+            status, problem = None, "`claude auth status` did not print a JSON object"
 
-        method = status.get("authMethod")
         if self.use_api_key:
+            method = status.get("authMethod") if status else "unknown"
             return f"{method} (CLAUDE_CLI_USE_API_KEY is set)"
+        if status is None:
+            raise RuntimeError(
+                f"Could not verify the Claude Code CLI login: {problem}. Update the CLI, or set "
+                "CLAUDE_CLI_USE_API_KEY=1 to run without checking which credentials are billed."
+            )
         if not status.get("loggedIn"):
             raise RuntimeError(
                 "Claude Code CLI is not logged in. Run `claude` once to log in with your "
                 "subscription, or set CLAUDE_CLI_USE_API_KEY=1 to use an API key from the "
                 "environment."
             )
+        method = status.get("authMethod")
         if method != "claude.ai":
             raise RuntimeError(
                 f"Claude Code CLI would authenticate with '{method}' instead of a claude.ai "
@@ -191,7 +201,7 @@ class ClaudeCLILLM(LLMInterface):
     ) -> str:
         """Run one `claude -p` call and return the response text"""
         env = self._child_env()
-        if max_tokens and "CLAUDE_CODE_MAX_OUTPUT_TOKENS" not in env:
+        if max_tokens:
             env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_tokens)
 
         system_prompt_path = None
