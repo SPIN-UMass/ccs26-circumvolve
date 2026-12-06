@@ -8,6 +8,8 @@ import random
 from typing import Dict, List, Optional, Tuple
 
 from openevolve.llm.base import LLMInterface
+from openevolve.llm.claude_cli import PROVIDER_NAMES as CLAUDE_CLI_PROVIDER_NAMES
+from openevolve.llm.claude_cli import ClaudeCLILLM
 from openevolve.llm.openai import OpenAILLM
 from openevolve.config import LLMModelConfig
 
@@ -21,10 +23,7 @@ class LLMEnsemble:
         self.models_cfg = models_cfg
 
         # Initialize models from the configuration
-        self.models = [
-            model_cfg.init_client(model_cfg) if model_cfg.init_client else OpenAILLM(model_cfg)
-            for model_cfg in models_cfg
-        ]
+        self.models = [self._init_model(model_cfg) for model_cfg in models_cfg]
 
         # Extract and normalize model weights
         self.weights = [model.weight for model in models_cfg]
@@ -54,6 +53,21 @@ class LLMEnsemble:
                 )
             )
             logger._ensemble_logged = True
+
+    @staticmethod
+    def _init_model(model_cfg: LLMModelConfig) -> LLMInterface:
+        """Create the client for a model from its init_client hook or provider"""
+        if model_cfg.init_client:
+            return model_cfg.init_client(model_cfg)
+        provider = (getattr(model_cfg, "provider", None) or "openai").lower()
+        if provider in CLAUDE_CLI_PROVIDER_NAMES:
+            return ClaudeCLILLM(model_cfg)
+        if provider == "openai":
+            return OpenAILLM(model_cfg)
+        raise ValueError(
+            f"Unknown LLM provider '{model_cfg.provider}' for model '{model_cfg.name}'. "
+            "Use 'openai' or 'claude_cli'."
+        )
 
     async def generate(self, prompt: str, **kwargs) -> str:
         """Generate text using a randomly selected model based on weights"""

@@ -311,6 +311,7 @@ class ProcessParallelController:
             "llm": {
                 "models": [asdict(m) for m in config.llm.models],
                 "evaluator_models": [asdict(m) for m in config.llm.evaluator_models],
+                "provider": config.llm.provider,
                 "api_base": config.llm.api_base,
                 "api_key": config.llm.api_key,
                 "temperature": config.llm.temperature,
