@@ -182,7 +182,8 @@ class ClaudeCLILLM(LLMInterface):
             str(self.model),
             "--output-format",
             "json",
-            # A plain completion: no tools, MCP servers, skills, settings files or saved session
+            # A plain completion: no tools, MCP servers, skills, saved session, or user, project
+            # and local settings files (settings managed by an organization still apply)
             "--tools",
             "",
             "--strict-mcp-config",
